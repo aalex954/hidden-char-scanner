@@ -1,0 +1,312 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Hidden Char Scanner</title>
+  <style>
+    :root { --bg:#0b0f14; --fg:#e6ebf2; --muted:#8a98a8; --warn:#ffd166; --bad:#ef476f; --ok:#06d6a0; --card:#121821; --accent:#5aa9ff; }
+    body{margin:0;background:var(--bg);color:var(--fg);font:14px system-ui,Segoe UI,Roboto,Helvetica,Arial}
+    .wrap{max-width:1100px;margin:24px auto;padding:0 16px}
+    h1{font-size:20px;letter-spacing:.2px;margin:0 0 10px}
+    .row{display:grid;grid-template-columns:1fr auto;gap:12px}
+    textarea{width:100%;height:160px;box-sizing:border-box;background:var(--card);color:var(--fg);padding:12px;border-radius:10px;border:1px solid #1f2836}
+    /* Prevent grid overflow causing overlap */
+    .row > textarea{min-width:0}
+    button{background:var(--accent);color:#fff;border:0;border-radius:10px;padding:10px 14px;font-weight:600;cursor:pointer}
+    button:disabled{opacity:.6;cursor:not-allowed}
+    .cards{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:12px}
+    .card{background:var(--card);border:1px solid #1f2836;border-radius:12px;padding:12px}
+    .muted{color:var(--muted)}
+    code,kbd{background:#0f1420;border:1px solid #263046;border-radius:6px;padding:2px 6px}
+    table{width:100%;border-collapse:collapse;font-size:12.5px}
+    th,td{border-bottom:1px solid #1f2836;padding:8px 6px;text-align:left;vertical-align:top}
+    th{position:sticky;top:0;background:var(--card);z-index:1}
+    .tag{display:inline-block;font-size:11px;padding:2px 6px;border-radius:999px;border:1px solid #2a3448;margin-right:6px}
+    .tag.warn{border-color:#5a3f00;color:var(--warn)}
+    .tag.bad{border-color:#4a1520;color:var(--bad)}
+    .tag.ok{border-color:#11382d;color:var(--ok)}
+    .mono{font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace}
+    .pill{display:inline-block;padding:2px 6px;border-radius:6px;background:#0f1420;border:1px solid #263046}
+    .sample{padding:12px;border-radius:10px;background:#0f1420;border:1px dashed #2a3448;white-space:pre-wrap}
+    .hi{background:#2a1220;border-radius:4px}
+    .legend span{margin-right:10px}
+    .legend .i{background:#2a1220;border:1px solid #4a1520;color:var(--bad)}
+    .legend .m{background:#1f1a0f;border:1px solid #5a3f00;color:var(--warn)}
+    .legend .n{background:#10211d;border:1px solid #11382d;color:var(--ok)}
+    .toolbar{display:flex;gap:8px;align-items:center}
+    select{background:var(--card);color:var(--fg);border:1px solid #1f2836;border-radius:10px;padding:8px}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>Hidden Char Scanner <span class="muted">using <code>Intl.Segmenter</code></span></h1>
+    <div class="row">
+      <textarea id="input" placeholder="Paste text to inspect. Use the test strings menu."></textarea>
+      <div>
+        <div class="toolbar">
+          <button id="scan">Scan</button>
+        </div>
+        <div class="muted" style="margin-top:8px">Granularity: <code>grapheme</code></div>
+        <div style="margin-top:12px" class="toolbar">
+          <label class="muted" for="tests">Test strings</label>
+          <select id="tests"></select>
+          <button id="load">Replace</button>
+          <button id="append">Append</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="cards">
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <strong>Findings</strong>
+          <div class="legend">
+            <span class="pill i">Invisible</span>
+            <span class="pill m">Mark/Control</span>
+            <span class="pill n">Normal</span>
+          </div>
+        </div>
+        <div id="summary" class="muted" style="margin:8px 0 8px"></div>
+        <div style="max-height:340px;overflow:auto;border:1px solid #1f2836;border-radius:10px">
+          <table id="table">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Grapheme</th>
+                <th>Code points</th>
+                <th>Flags</th>
+                <th>Notes</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <strong>Annotated preview</strong>
+        <div class="muted" style="margin:8px 0">Invisible and control characters are highlighted.</div>
+        <div id="preview" class="sample"></div>
+        <div style="margin-top:12px">
+          <strong>Script mix</strong>
+          <div id="scripts" class="muted"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:12px">
+      <strong>Export</strong>
+      <div class="muted" style="margin:8px 0">Copy a JSON report for audits.</div>
+      <button id="copy">Copy JSON</button>
+      <span id="copied" class="muted" style="margin-left:8px"></span>
+    </div>
+  </div>
+
+<script>
+(function(){
+  const input = document.getElementById('input');
+  const scanBtn = document.getElementById('scan');
+  const tableBody = document.querySelector('#table tbody');
+  const summary = document.getElementById('summary');
+  const preview = document.getElementById('preview');
+  const scriptsEl = document.getElementById('scripts');
+  const copyBtn = document.getElementById('copy');
+  const copied = document.getElementById('copied');
+  const testsSel = document.getElementById('tests');
+  const loadBtn = document.getElementById('load');
+  const appendBtn = document.getElementById('append');
+
+  const seg = new Intl.Segmenter('en', { granularity: 'grapheme' });
+
+  // Common invisible/control suspects and names.
+  const SUSPECTS = new Map([
+    [0x200B, 'ZERO WIDTH SPACE'],
+    [0x200C, 'ZERO WIDTH NON-JOINER'],
+    [0x200D, 'ZERO WIDTH JOINER'],
+    [0x2060, 'WORD JOINER'],
+    [0xFEFF, 'ZERO WIDTH NO‑BREAK SPACE'],
+    [0x034F, 'COMBINING GRAPHEME JOINER'],
+    [0x180E, 'MONGOLIAN VOWEL SEPARATOR'],
+    [0x202A, 'LRE (bidi)'], [0x202B, 'RLE (bidi)'], [0x202D, 'LRO (bidi)'], [0x202E, 'RLO (bidi)'], [0x202C, 'PDF (bidi)'],
+    [0x2066, 'LRI (bidi)'], [0x2067, 'RLI (bidi)'], [0x2068, 'FSI (bidi)'], [0x2069, 'PDI (bidi)'],
+  ]);
+
+  const ranges = {
+    variationSel: [ [0xFE00,0xFE0F], [0xE0100,0xE01EF] ],
+    privateUse: [ [0xE000,0xF8FF], [0xF0000,0xFFFFD], [0x100000,0x10FFFD] ]
+  };
+
+  const isInRanges = (cp, bands) => bands.some(([a,b]) => cp>=a && cp<=b);
+  const UHEX = cp => 'U+'+cp.toString(16).toUpperCase().padStart(4,'0');
+
+  function enumerateCodepoints(str){
+    const cps=[];
+    for(const ch of str){ cps.push(ch.codePointAt(0)); }
+    return cps;
+  }
+
+  function classifyCP(cp){
+    const ch = String.fromCodePoint(cp);
+    const flags = [];
+    let level = 'ok';
+
+    if (SUSPECTS.has(cp)) { flags.push('invisible:'+SUSPECTS.get(cp)); level = 'bad'; }
+    if (isInRanges(cp, ranges.variationSel)) { flags.push('variation-selector'); level = level==='bad'?'bad':'warn'; }
+    if (isInRanges(cp, ranges.privateUse)) { flags.push('private-use'); level = 'warn'; }
+    if (/\p{Cf}/u.test(ch)) { flags.push('format-control'); level = level==='bad'?'bad':'warn'; }
+    if (/\p{Cc}/u.test(ch)) { flags.push('control'); level = 'bad'; }
+    if (/\p{Mark}/u.test(ch)) { flags.push('combining-mark'); level = level==='bad'?'bad':'warn'; }
+    return { flags, level };
+  }
+
+  function graphemeScript(gr){
+    const scripts = [
+      'Latin','Cyrillic','Greek','Han','Hiragana','Katakana','Arabic','Hebrew','Devanagari','Hangul','Thai','Common','Inherited'
+    ];
+    for(const s of scripts){
+      const re = new RegExp('\\p{Script='+s+'}', 'u');
+      if ([...gr].some(ch => re.test(ch))) return s;
+    }
+    return 'Unknown';
+  }
+
+  function scan(text){
+    const segments = [...seg.segment(text)];
+    const rows = [];
+
+    segments.forEach((segm, i)=>{
+      const g = segm.segment;
+      const cps = enumerateCodepoints(g);
+      const cpInfo = cps.map(cp => {
+        const {flags, level} = classifyCP(cp);
+        return { cp, hex: UHEX(cp), flags, level };
+      });
+
+      const allFlags = [...new Set(cpInfo.flatMap(x=>x.flags))];
+      const worst = cpInfo.reduce((a,b)=> a==='bad'||b.level==='bad'?'bad':(a==='warn'||b.level==='warn'?'warn':'ok'), 'ok');
+      rows.push({ index:i+1, grapheme:g, cps:cpInfo, flags:allFlags, level:worst, script:graphemeScript(g) });
+    });
+
+    const scriptCounts = new Map();
+    for(const r of rows){
+      if(r.script!=='Unknown') scriptCounts.set(r.script, (scriptCounts.get(r.script)||0)+1);
+    }
+
+    return { rows, scripts: [...scriptCounts.entries()].sort((a,b)=>b[1]-a[1]) };
+  }
+
+  function renderReport(rep){
+    tableBody.innerHTML='';
+    let bad=0, warn=0;
+
+    rep.rows.forEach(r=>{
+      if(r.level==='bad') bad++; else if(r.level==='warn') warn++;
+      const tr = document.createElement('tr');
+      const flags = r.flags.length? r.flags.join(', '): '—';
+
+      const hexList = r.cps.map(x=>`<span class="tag ${x.level==='bad'?'bad':x.level==='warn'?'warn':'ok'}">${x.hex}</span>`).join(' ');
+
+      tr.innerHTML = `
+        <td class="mono">${r.index}</td>
+        <td class="mono">${escapeHTML(r.grapheme)}</td>
+        <td>${hexList}</td>
+        <td>${flags}</td>
+        <td class="muted">Script: ${r.script}</td>`;
+      tableBody.appendChild(tr);
+    });
+
+    summary.textContent = `Segments: ${rep.rows.length} · high risk: ${bad} · medium: ${warn}`;
+
+    const html = rep.rows.map(r=>{
+      const clazz = r.level==='bad'?'i':(r.level==='warn'?'m':'n');
+      const content = escapeHTML(r.grapheme);
+      const wrap = r.level==='ok' ? content : `<span class="hi ${clazz}" title="${r.flags.join(', ')||'ok'}">${content || '[∅]'}</span>`;
+      return wrap;
+    }).join('');
+    preview.innerHTML = html;
+
+    scriptsEl.textContent = rep.scripts.length ? rep.scripts.map(([s,c])=>`${s}: ${c}`).join(' · ') : 'No letter scripts detected';
+  }
+
+  function makeJSON(rep, text){
+    return {
+      inputLength: text.length,
+      segments: rep.rows.map(r=>({
+        index: r.index,
+        grapheme: r.grapheme,
+        codepoints: r.cps.map(x=>({ decimal:x.cp, hex:x.hex, flags:x.flags, level:x.level })),
+        flags: r.flags,
+        level: r.level,
+        script: r.script,
+      })),
+      scriptSummary: rep.scripts.map(([s,c])=>({script:s,count:c}))
+    };
+  }
+
+  function escapeHTML(s){
+    return s.replace(/[&<>\u00A0]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','\u00A0':'&nbsp;'}[c]));
+  }
+
+  function run(){
+    const text = input.value || '';
+    const rep = scan(text);
+    renderReport(rep);
+    copyBtn.onclick = () => {
+      const payload = JSON.stringify(makeJSON(rep, text), null, 2);
+      navigator.clipboard.writeText(payload).then(()=>{ copied.textContent='Copied'; setTimeout(()=>copied.textContent='',1200); });
+    };
+  }
+
+  // Built-in test strings (kept original demo seed, added more)
+  const T = (name, build) => ({ name, build });
+  const tests = [
+    T('Demo seed (ZWJ, RLO/PDF, CGJ)', () => (
+      'pay' + String.fromCodePoint(0x200D) + 'pal.com  hello' + String.fromCodePoint(0x202E) + 'abc' + String.fromCodePoint(0x202C) + '  cafe' + String.fromCodePoint(0x034F)
+    )),
+    T('ZWSP inside word', () => 'foo' + String.fromCodePoint(0x200B) + 'bar'),
+    T('ZWNJ splitting ligature', () => 'fi' + String.fromCodePoint(0x200C) + 'nal'),
+    T('WORD JOINER in middle', () => 'co' + String.fromCodePoint(0x2060) + 'mpress'),
+    T('Bidi override RLO/PDF', () => 'ab' + String.fromCodePoint(0x202E) + 'cd' + String.fromCodePoint(0x202C) + 'ef'),
+    T('Bidi isolate LRI/PDI', () => 'a' + String.fromCodePoint(0x2066) + 'RTL?' + String.fromCodePoint(0x2069) + 'b'),
+    T('Variation selector text vs emoji heart', () => String.fromCodePoint(0x2665,0xFE0E) + ' vs ' + String.fromCodePoint(0x2665,0xFE0F)),
+    T('Private Use char U+E000', () => 'PUA ' + String.fromCodePoint(0xE000) + ' marker'),
+    T('Cyrillic lookalike "pаypal.com"', () => 'p' + String.fromCodePoint(0x0430) + 'ypal.com'),
+    T('Tab control inside', () => 'tab\tinside'),
+    T('BOM at start', () => String.fromCodePoint(0xFEFF) + 'leading BOM'),
+    T('Plane 14 Tags hidden URL', () => String.fromCodePoint(
+      0xE0068,0xE0074,0xE0074,0xE0070,0xE003A,0xE002F,0xE002F,0xE0074,0xE0069,0xE006E,0xE0079,0xE0075,0xE0072,0xE006C,0xE002F,0xE0033,0xE0070,0xE0061,0xE006D,0xE0068,0xE0072,0xE0077,0xE0032
+    ))
+  ];
+
+  function populateTests(){
+    testsSel.innerHTML = '';
+    tests.forEach((t,i)=>{
+      const opt = document.createElement('option');
+      opt.value = i;
+      opt.textContent = t.name;
+      testsSel.appendChild(opt);
+    });
+  }
+
+  loadBtn.addEventListener('click', ()=>{
+    const t = tests[Number(testsSel.value)] || tests[0];
+    input.value = t.build();
+    run();
+  });
+  appendBtn.addEventListener('click', ()=>{
+    const t = tests[Number(testsSel.value)] || tests[0];
+    input.value += (input.value?"\n":"") + t.build();
+    run();
+  });
+
+  // Initial demo seed and tests
+  populateTests();
+  input.value = tests[0].build();
+  run();
+
+  scanBtn.addEventListener('click', run);
+})();
+</script>
+</body>
+</html>
