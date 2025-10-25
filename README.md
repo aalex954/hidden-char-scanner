@@ -2,6 +2,9 @@
 
 Detect zero-width, control, bidi, variation-selector, PUA, and combining-mark characters in text. Segments by grapheme using `Intl.Segmenter`. Highlights suspicious code points, lists per-grapheme hex values, and exports a JSON audit.
 
+<img width="1131" height="788" alt="image" src="https://github.com/user-attachments/assets/ba77a515-e7f9-4073-bf29-36bacc3adec0" />
+
+
 ## Demo
 
 Single-file app. Open `index.html` in any modern browser.
